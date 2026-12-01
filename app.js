@@ -132,15 +132,17 @@
   const SRS = {
     all() { return store.get('srs', {}); },
     save(db) { store.set('srs', db); },
-    id: it => it.kind === 'word' && it.pos !== '变位' ? `${it.book}|${it.n}|word|${it.fr}` : `${it.book}|${it.n}|${it.kind}|${it.fr}|${it.zh}`,
-    // item: {book, n, kind: 'word'|'cloze'|'sentence', fr, zh, pos?}
-    // typed: what was written instead (kept: the last 3 different attempts)
+    id: it => it.kind === 'meaning' || (it.kind === 'word' && it.pos !== '变位') ? `${it.book}|${it.n}|${it.kind}|${it.fr}` : `${it.book}|${it.n}|${it.kind}|${it.fr}|${it.zh}`,
+    // item: {book, n, kind: 'word'|'meaning'|'cloze'|'sentence', fr, zh, pos?}
+    //   'meaning' = missed in the Meaning quiz; it is reviewed as a Meaning quiz, apart from writing the same word
+    // typed: what was written instead, or the word whose meaning was picked (kept: the last 3 different attempts)
     miss(it, typed = '') {
       const db = this.all(), id = this.id(it), old = db[id] || { right: 0, wrong: 0, first: dayStr() };
       let tries = old.tries || [];
       const t = String(typed || '').trim();
       if (t && norm(t) !== norm(it.fr)) tries = [{ t, d: dayStr() }, ...tries.filter(x => x.t !== t)].slice(0, 3);
       db[id] = { ...old, ...it, box: 0, due: addDays(1), wrong: old.wrong + 1, last: dayStr(), done: false, tries };
+      delete db[id].moved;
       this.save(db);
     },
     hit(it) {
@@ -159,8 +161,27 @@
       e.box = 0; e.due = addDays(1); e.last = dayStr(); this.save(db);
     },
     remove(id) { const db = this.all(); delete db[id]; this.save(db); },
+    // a typed word becomes a Meaning item. The old entry stays as a hidden marker (done + moved):
+    // deleting it would let the cloud / backup merge bring it back
+    toMeaning(ids) {
+      const db = this.all();
+      for (const id of ids) {
+        const e = db[id]; if (!e) continue;
+        const m = { ...e, kind: 'meaning', tries: [], last: dayStr() }; delete m.id;
+        const mid = this.id(m);
+        if (!db[mid]) db[mid] = m;
+        db[id] = { ...e, done: true, moved: true, last: dayStr() };
+      }
+      this.save(db);
+    },
     due() { const t = dayStr(); return Object.entries(this.all()).filter(([, e]) => !e.done && e.due <= t).map(([id, e]) => ({ id, ...e })); },
   };
+  // Before 'meaning' items existed, Meaning-quiz misses were saved as ordinary words (from MQ_SINCE on), and nothing
+  // tells them apart from "show answer" misses in Dictation: the mistake book offers to switch them, one by one or all at once
+  const MQ_SINCE = '2026-11-24';
+  if (!store.get('mqsplit', '')) store.set('mqsplit', dayStr(), true);   // the day this device got 'meaning' items
+  const mqOld = e => !store.get('mqsplit-done', false) && e.kind === 'word' && e.pos !== '变位' && !e.done
+    && e.first >= MQ_SINCE && e.first <= store.get('mqsplit', '') && !wrongTries(e).length;
 
   /* ---------- mastery: words passed on the first try, text lines written perfectly ---------- */
   const MASTER = {
@@ -347,7 +368,7 @@
         let v = raw;
         try {
           const a = JSON.parse(raw), b = cur ? JSON.parse(cur) : null;
-          if (b && k === 'nh:srs') { for (const [id, e] of Object.entries(a)) if (!b[id] || (e.last || '') > (b[id].last || '')) b[id] = e; v = JSON.stringify(b); }
+          if (b && (k === 'nh:srs' || k === 'nh:vsrs')) { for (const [id, e] of Object.entries(a)) if (!b[id] || (e.last || '') > (b[id].last || '')) b[id] = e; v = JSON.stringify(b); }
           else if (b && k.startsWith('nh:master:')) { b.w = { ...a.w, ...b.w }; b.t = { ...a.t, ...b.t }; b.test = b.test || a.test; v = JSON.stringify(b); }
           else if (b && k === 'nh:log') { for (const [d, e] of Object.entries(a)) if (!b[d] || b[d].xp < e.xp) b[d] = e; v = JSON.stringify(b); }
           else if (b && k === 'nh:stamps') v = JSON.stringify({ ...a, ...b });
@@ -910,6 +931,11 @@
       if (e.box >= GAPS.length) e.done = true; else e.due = addDays(GAPS[e.box]);
       this.save(db);
     },
+    again(q) {
+      const db = this.all(), e = db[this.id(q)];
+      if (!e) return;
+      e.box = 0; e.due = addDays(1); e.last = dayStr(); e.done = false; this.save(db);
+    },
     remove(id) { const db = this.all(); delete db[id]; this.save(db); },
     active() { return Object.entries(this.all()).filter(([, e]) => !e.done).map(([id, e]) => ({ id, ...e })); },
     due() { const t = dayStr(); return this.active().filter(e => e.due <= t); },
@@ -932,6 +958,8 @@
   }
   const vpTense = id => window.VERBDICT.TENSES.find(x => x.id === id);
   const vpMean = c => L() === 'en' ? c.en : c.zh;
+  // verb mistakes as items of the daily mistake book (kind 'verb'; fr = the form that is asked for)
+  const verbItems = list => list.filter(e => window.VERBDICT && window.VERBDICT.get(e.verb) && vpTense(e.t)).map(e => ({ ...e, kind: 'verb', fr: vpLine(e) }));
   const vpDefaults = { verbs: ['être', 'avoir', 'faire'], tenses: ['present'], mode: 'one' };
   const vpPref = () => ({ ...vpDefaults, ...store.get('vprefs', {}) });
 
@@ -949,7 +977,7 @@
         <p class="kicker" lang="fr">Les verbes</p>
         <h1 style="font-size:44px">${bi('动词练习', 'Verb practice')}</h1>
         <div class="toolbar"><a class="btn ghost small" href="#/verbes">‹ ${bi('动词词典', 'Verb dictionary')}</a></div>
-        <p class="hint-text" style="margin-top:8px">${bi('写错的变位会进「动词错题本」：第二天出现，答对后隔 2、4、7、15 天再复习，连续答对 5 次就算掌握。', 'Wrong forms go to the verb mistake book: back tomorrow, then after 2, 4, 7 and 15 days; 5 right answers in a row and it is learned.')}</p>
+        <p class="hint-text" style="margin-top:8px">${bi('写错的变位会进「动词错题本」，也会出现在每天的错题本里：第二天出现，答对后隔 2、4、7、15 天再复习，连续答对 5 次就算掌握。', 'Wrong forms go to the verb mistake book and show up in the daily mistake book too: back tomorrow, then after 2, 4, 7 and 15 days; 5 right answers in a row and it is learned.')}</p>
         <div class="review-stats">
           <div><b>${due.length}</b><span>${bi('今天到期', 'Due today')}</span></div>
           <div><b>${act.length}</b><span>${bi('还在复习', 'In review')}</span></div>
@@ -2422,7 +2450,8 @@
 
   /* ---------- views ---------- */
   function reviewBanner() {
-    const due = SRS.due().length, total = Object.values(SRS.all()).filter(e => !e.done).length;
+    const due = SRS.due().length + verbItems(VSRS.due()).length;
+    const total = Object.values(SRS.all()).filter(e => !e.done).length + verbItems(VSRS.active()).length;
     if (!total) return '';
     return `<a class="review-banner" href="#/review"><span class="rb-n">${due}</span>
       <span><b>${due ? '今天要复习' : '今天的复习完成了'}</b><br><span class="kbd">错题本里共 ${total} 条 · 点击进入</span></span></a>`;
@@ -2437,10 +2466,16 @@
     }
     return out.slice(0, 3);
   }
+  const isWord = e => e.kind === 'word' || e.kind === 'meaning';
+  const itemWhere = e => e.kind === 'verb' ? bi('动词变位', 'Verbs') : leconName(e.n);
+  const itemSay = e => e.kind === 'verb' ? vpSay(e.fr) : isWord(e) ? forms(e.fr).say : e.fr;
+  // what a verb item asks for: être · nous — présent 现在时
+  const verbAsk = e => `<span lang="fr">${esc(e.verb)} · ${esc(VP_PERSON[e.i])}</span> · <span lang="fr">${esc(vpTense(e.t).fr)}</span> ${esc(bi(vpTense(e.t).zh, vpTense(e.t).en))}`;
+  const itemMean = e => e.kind === 'cloze' ? esc(e.zh) : e.kind === 'verb' ? verbAsk(e) : G(e);
   const triesHTML = e => {
     const t = wrongTries(e); if (!t.length) return '';
     const cut = x => x.length > 60 ? x.slice(0, 58) + '…' : x;
-    return `<div class="err-tries">${bi('写成过', 'You wrote')}${CL()}${t.map(x => `<s lang="fr">${esc(cut(x))}</s>`).join('<span class="sep">·</span>')}</div>`;
+    return `<div class="err-tries">${e.kind === 'meaning' ? bi('选成过', 'You picked') : bi('写成过', 'You wrote')}${CL()}${t.map(x => `<s lang="fr">${esc(cut(x))}</s>`).join('<span class="sep">·</span>')}</div>`;
   };
   // tips under a mistake-book row: the word's own memory tip (always visible) and, on tap, picture + memory tricks + example
   function errTipHTML(e) {
@@ -2455,11 +2490,13 @@
   }, true);
   function viewReview(sub) {
     document.title = bi('错题本 · 每日复习', 'Mistake book · daily review');
-    const KIND = { word: '单词', cloze: '填空', sentence: '句子' };
-    const db = SRS.all();
-    const items = Object.entries(db).map(([id, e]) => ({ id, ...e }));
-    const due = SRS.due();
-    const active = items.filter(e => !e.done), done = items.filter(e => e.done);
+    // (the tag column is narrow: a short English word, and no added translation in the three-language mode)
+    const KIND = { word: '单词', meaning: L() === 'en' ? 'Quiz' : '<span data-tr>选意思</span>', cloze: '填空', sentence: '句子' };
+    const items = Object.entries(SRS.all()).map(([id, e]) => ({ id, ...e })).filter(e => !e.moved);
+    const words = items.filter(e => !e.done), verbs = verbItems(VSRS.active()).sort((a, b) => a.due.localeCompare(b.due));
+    const due = [...SRS.due(), ...verbItems(VSRS.due())];
+    const active = [...words, ...verbs];
+    const doneN = items.length - words.length + verbItems(Object.values(VSRS.all()).filter(e => e.done)).length;
     if (sub === 'learn' || sub === 'early-learn') {
       main.innerHTML = '<div class="toolbar"><a class="btn ghost small" href="#/review">‹ 返回错题本</a></div><div id="drill"></div>';
       return reviewLearn($('#drill'), sub === 'learn' ? due : active, sub === 'learn' ? '#/review/go' : '#/review/early');
@@ -2469,17 +2506,33 @@
       return reviewDrill($('#drill'), shuffle(sub.startsWith('early') ? active : due));
     }
     const byLecon = {};
-    active.sort((a, b) => a.n - b.n || a.due.localeCompare(b.due)).forEach(e => (byLecon[e.n] = byLecon[e.n] || []).push(e));
+    words.sort((a, b) => a.n - b.n || a.due.localeCompare(b.due)).forEach(e => (byLecon[e.n] = byLecon[e.n] || []).push(e));
+    const old = words.filter(mqOld);
     const today = dayStr();
+    const meta = e => `<span class="err-meta">错 ${e.wrong} 次<br>${e.due <= today ? '<b class="w-miss">&nbsp;今天&nbsp;</b>' : e.due.slice(5).replace('-', '/') + ' 复习'}</span>
+          <button class="err-del" data-id="${esc(e.id)}" ${e.kind === 'verb' ? 'data-verb' : ''} title="移出错题本" aria-label="移出错题本">×</button>`;
+    const verbRow = e => `<div class="err-row">
+          <span class="err-kind">${bi('动词', 'Verb')}</span>
+          <div class="err-body"><div lang="fr">${playBtn(itemSay(e))} ${esc(e.fr)}</div><div class="lzh">${verbAsk(e)} · ${esc(vpMean(window.VERBDICT.get(e.verb)))}</div>${triesHTML(e)}${verbTip(e.verb) ? `<div class="err-tip">${verbTip(e.verb)}</div>` : ''}</div>
+          ${meta(e)}
+        </div>`;
+    const wordRow = e => `<div class="err-row${gx(e.pos)}">
+          <span class="err-kind">${KIND[e.kind]}</span>
+          <div class="err-body"><div lang="fr">${playBtn(itemSay(e))} ${esc(e.fr)}${isWord(e) && hasDeep(e.fr) ? `<button class="deep-btn" data-deep="${esc(e.fr)}" lang="zh">${bi('详解', 'In depth')}</button>` : ''}</div><div class="lzh">${e.kind === 'cloze' ? esc(e.zh) : G(e)}${e.pos ? ' · ' + esc(e.pos) : ''}</div>${triesHTML(e)}${e.kind === 'word' ? spotLine(e) : ''}${isWord(e) ? errTipHTML(e) : ''}${old.includes(e) ? `<button class="deep-btn" data-tomq="${esc(e.id)}" type="button">${bi('改成选意思', 'Review as meaning quiz')}</button>` : ''}</div>
+          ${meta(e)}
+        </div>`;
+    const section = (title, list, row, lang = ' lang="fr"') => `
+        <section class="unit"><div class="unit-title"><h2${lang}>${title}</h2><span>${list.length} 条</span></div>
+        ${list.map(row).join('')}</section>`;
     main.innerHTML = `
       <p class="kicker" lang="fr">Révision du jour</p>
       <h1 style="font-size:44px">错题本</h1>
-      <p class="hint-text" style="margin-top:8px">练习里写错、选意思选错、用了提示或背漏的内容会自动记下来。第二天出现在这里；答对后隔 2、4、7、15 天再复习，连续答对 5 次就算掌握。答错会重新从明天开始。</p>
-      <div class="toolbar"><a class="btn ghost small" href="#/verbes/practice">${bi('动词错题本', 'Verb mistake book')}${VSRS.due().length ? ` · ${VSRS.due().length}` : ''} ›</a></div>
+      <p class="hint-text" style="margin-top:8px">${bi('练习里写错、选意思选错、动词变位写错、用了提示或背漏的内容会自动记下来。第二天出现在这里，选意思选错的复习时还是选意思。答对后隔 2、4、7、15 天再复习，连续答对 5 次就算掌握；答错会重新从明天开始。', 'Whatever you write wrong, pick wrong in the meaning quiz, conjugate wrong, take a hint for or leave out when reciting is saved here. It comes back tomorrow; meaning-quiz misses come back as meaning questions. After a right answer it returns in 2, 4, 7 and 15 days, and 5 in a row means learned; a wrong answer starts again from tomorrow.')}</p>
+      <div class="toolbar"><a class="btn ghost small" href="#/verbes/practice">${bi('动词练习', 'Verb practice')} ›</a></div>
       <div class="review-stats">
         <div><b>${due.length}</b><span>今天到期</span></div>
         <div><b>${active.length}</b><span>还在复习</span></div>
-        <div><b>${done.length}</b><span>已掌握</span></div>
+        <div><b>${doneN}</b><span>已掌握</span></div>
       </div>
       <div class="toolbar">
         ${due.length ? `<a class="btn ghost" href="#/review/learn">${bi('先学一遍', 'Study first')}</a><a class="btn" href="#/review/go">开始今天的复习（${due.length}）</a>`
@@ -2489,17 +2542,15 @@
         <button class="btn ghost small" id="exp">导出备份</button>
         <label class="btn ghost small" style="cursor:pointer">导入<input type="file" id="imp" accept=".json" hidden></label>
       </div>
+      ${old.length ? `<div class="notice"><p style="margin:0 0 10px">${bi(`以前「选意思」选错的词是按默写存的，网站分不清哪些是。下面带「改成选意思」按钮的 ${old.length} 个词可能是：选意思错的，就点它的按钮。`, `Meaning-quiz misses used to be saved as words to write, and the site cannot tell which ones they were. The ${old.length} words below with a "Review as meaning quiz" button may be some: press it on the ones you missed in the quiz.`)}</p>
+        <div class="toolbar" style="margin:0"><button class="btn ghost small" id="mq-old-all">${bi(`这 ${old.length} 个全部改成选意思`, `Switch all ${old.length}`)}</button><button class="btn ghost small" id="mq-old-no">${bi('剩下的保持默写', 'Keep the rest as writing')}</button></div></div>` : ''}
       ${errorAnalysisHTML()}
-      ${Object.keys(byLecon).length ? Object.entries(byLecon).map(([n, list]) => `
-        <section class="unit"><div class="unit-title"><h2 lang="fr">${leconName(+n)}</h2><span>${list.length} 条</span></div>
-        ${list.map(e => `<div class="err-row${gx(e.pos)}">
-          <span class="err-kind">${KIND[e.kind]}</span>
-          <div class="err-body"><div lang="fr">${playBtn(e.kind === 'word' ? forms(e.fr).say : e.fr)} ${esc(e.fr)}${e.kind === 'word' && hasDeep(e.fr) ? `<button class="deep-btn" data-deep="${esc(e.fr)}" lang="zh">${bi('详解', 'In depth')}</button>` : ''}</div><div class="lzh">${e.kind === 'cloze' ? esc(e.zh) : G(e)}${e.pos ? ' · ' + esc(e.pos) : ''}</div>${triesHTML(e)}${e.kind === 'word' ? spotLine(e) : ''}${e.kind === 'word' ? errTipHTML(e) : ''}</div>
-          <span class="err-meta">错 ${e.wrong} 次<br>${e.due <= today ? '<b class="w-miss">&nbsp;今天&nbsp;</b>' : e.due.slice(5).replace('-', '/') + ' 复习'}</span>
-          <button class="err-del" data-id="${esc(e.id)}" title="移出错题本" aria-label="移出错题本">×</button>
-        </div>`).join('')}</section>`).join('')
+      ${active.length ? (verbs.length ? section(bi('动词变位', 'Verbs'), verbs, verbRow, '') : '') + Object.entries(byLecon).map(([n, list]) => section(leconName(+n), list, wordRow)).join('')
         : '<p class="notice">错题本还是空的。去做几课练习吧，写错的会自动出现在这里。</p>'}`;
-    $$('.err-del', main).forEach(b => b.onclick = () => { SRS.remove(b.dataset.id); viewReview(); });
+    $$('.err-del', main).forEach(b => b.onclick = () => { (b.hasAttribute('data-verb') ? VSRS : SRS).remove(b.dataset.id); viewReview(); });
+    $$('[data-tomq]', main).forEach(b => b.onclick = () => { SRS.toMeaning([b.dataset.tomq]); viewReview(); });
+    const oldAll = $('#mq-old-all', main); if (oldAll) oldAll.onclick = () => { SRS.toMeaning(old.map(e => e.id)); viewReview(); };
+    const oldNo = $('#mq-old-no', main); if (oldNo) oldNo.onclick = () => { store.set('mqsplit-done', true); viewReview(); };
     $('#exp', main).onclick = () => BACKUP.download();
     $('#imp', main).onchange = async e => {
       try { BACKUP.merge(JSON.parse(await e.target.files[0].text())); viewReview(); }
@@ -2507,7 +2558,7 @@
     };
   }
 
-  const promptSay = e => e.kind === 'cloze' ? e.zh.replace('____', e.fr).replace(/^–\s*/, '') : e.kind === 'word' && e.pos !== '变位' ? forms(e.fr).say : e.fr;
+  const promptSay = e => e.kind === 'cloze' ? e.zh.replace('____', e.fr).replace(/^–\s*/, '') : isWord(e) && e.pos !== '变位' ? forms(e.fr).say : e.fr;
   // round 1 is the real review (updates the schedule); later rounds practise the misses until all are right
   /* ---------- spelling aids (dys.js): syllable chunks, letter comparison, spell aloud, tiles ---------- */
   const dysOn = () => settings.dys !== false && !!window.DYS;
@@ -2553,7 +2604,7 @@
     d.done.push(key); store.set('learned', d); XP.gain(pts, bi('学完一遍', 'Finished a study pass')); return pts;
   }
   function reviewLearn(box, list, next, opts = {}) {
-    const items = opts.onNext ? [...list] : [...list].sort((a, b) => a.n - b.n);
+    const items = opts.onNext ? [...list] : [...list].sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9));   // verbs (no leçon) last
     let i = 0, earned = 0;
     const advance = () => { earned += learnPoints(items[i]); i++; draw(); };
     const draw = () => {
@@ -2567,13 +2618,13 @@
         if (opts.onNext) $('#lr-go', box).onclick = opts.onNext;
         return;
       }
-      const e = items[i], word = e.kind === 'word';
-      const say = word ? forms(e.fr).say : e.fr;
-      const tip = word ? wordTip(e.n, realV(e)) : '';
+      const e = items[i], word = isWord(e), verb = e.kind === 'verb';
+      const say = itemSay(e);
+      const tip = verb ? verbTip(e.verb) : word ? wordTip(e.n, realV(e)) : '';
       box.innerHTML = `<div class="drill learn-card ${word && gender(e.pos) ? 'g-' + gender(e.pos) : ''}${word ? gx(e.pos) : ''}">
-        <div class="prog-line"><span class="kbd">${i + 1} / ${items.length}</span><span class="kbd" lang="fr">${esc(leconName(e.n))}</span></div>
+        <div class="prog-line"><span class="kbd">${i + 1} / ${items.length}</span><span class="kbd" ${verb ? '' : 'lang="fr"'}>${esc(itemWhere(e))}</span></div>
         <div class="lc-fr" lang="fr">${playBtn(say)} ${word ? artHint(e) : ''}<b>${word ? frHTML(e.fr) : esc(e.fr)}</b></div>
-        <div class="lc-mean">${e.kind === 'cloze' ? esc(e.zh) : G(e)}${e.pos ? ` <span class="pos ${gender(e.pos) ? 'g-' + gender(e.pos) : ''}">${esc(e.pos)}</span>` : ''}</div>
+        <div class="lc-mean">${verb ? `${verbAsk(e)} · ${esc(vpMean(window.VERBDICT.get(e.verb)))}` : e.kind === 'cloze' ? esc(e.zh) : G(e)}${e.pos ? ` <span class="pos ${gender(e.pos) ? 'g-' + gender(e.pos) : ''}">${esc(e.pos)}</span>` : ''}</div>
         ${e.wrong ? `<p class="kbd">${bi(`写错过 ${e.wrong} 次`, `Missed ${e.wrong} times`)}</p>` : ''}
         ${triesHTML(e)}
         ${(() => { const r = spotInfo(e); return r ? `<div class="lc-spot" lang="fr">${DYS.marked(r.target, r.marks)}</div>${spotLine(e)}` : ''; })()}
@@ -2594,7 +2645,7 @@
       if (document.querySelector('.deep-ov') || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
       if (ev.key === 'ArrowRight') { ev.preventDefault(); if (i < items.length) advance(); }
       else if (ev.key === 'ArrowLeft') { ev.preventDefault(); if (i) { i--; draw(); } }
-      else if (ev.key === ' ' && i < items.length) { ev.preventDefault(); const e = items[i]; TTS.say(e.kind === 'word' ? forms(e.fr).say : e.fr); }
+      else if (ev.key === ' ' && i < items.length) { ev.preventDefault(); TTS.say(itemSay(items[i])); }
     };
     document.addEventListener('keydown', key);
     draw();
@@ -2605,9 +2656,65 @@
     // errorless review: wrong answers are copied right once (the wrong spelling is cleared away),
     // "I'm stuck" shows the answer to memorise instead of guessing; words missed 3+ times are shown automatically before you write
     let i = 0, answered = false, right = 0, stage = 'ask', peeked = false;
+    let offKeys = null;   // keys 1–4 / Enter of a meaning question
     const wrong = [];
     const answerOf = e => e.kind === 'word' ? closest(e.fr, '') : e.fr;
+    const countHTML = e => `<div class="count">${practice ? bi(`练习 ${round - 1} · `, `Practice ${round - 1} · `) : ''}${i + 1} / ${queue.length} · ${itemWhere(e)}</div>
+        <div class="bar"><i style="width:${i / queue.length * 100}%"></i></div>`;
+    // move the schedule in whichever book the item lives in; returns the feedback label
+    const record = (e, good, typed) => {
+      const bk = e.kind === 'verb' ? VSRS : SRS;
+      if (peeked && good) {
+        if (!practice) bk.again(e);
+        return bi('写对了（先看过答案）· 明天再巩固一次', 'Right (after a look) · once more tomorrow');
+      }
+      if (practice) {
+        if (good) XP.gain(1, bi('练习答对', 'Practice right'));
+        return good ? bi('对了', 'Right') : bi('还没对，等下再来', 'Not yet — it will come back');
+      }
+      if (!good) { bk.miss(e, typed); return '明天再来一次'; }
+      const early = e.kind === 'verb' && e.due > dayStr();   // the verb book only moves on when the form was due
+      bk.hit(e); XP.gain(3, '复习答对');
+      if (early) return bi('答对了 · 还是按原来的日期复习', 'Correct · its review date stays the same');
+      return `答对了 · ${(e.box || 0) + 1 >= GAPS.length ? '已掌握' : GAPS[Math.min((e.box || 0) + 1, GAPS.length - 1)] + ' 天后再复习'}`;
+    };
+    // a word missed in the Meaning quiz comes back as one: pick its meaning, nothing to type
+    const drawMeaning = e => {
+      const { v, pool } = mqEntry(e);
+      const { list: opts, pics } = mqOptions(v, pool, mqUsePics(v));
+      box.innerHTML = `<div class="drill mq-card">
+        ${countHTML(e)}
+        ${mqQuestionHTML(v, opts, pics)}
+        <div class="drill-actions"><span class="spacer"></span><span class="kbd"><kbd>1</kbd>–<kbd>4</kbd> ${bi('选择', 'choose')} · <kbd>Enter</kbd> ${bi('下一个', 'next')}</span></div>
+        <div id="fb"></div></div>`;
+      if (store.get('vauto', false)) setTimeout(() => { if (queue[i] === e && !answered && box.isConnected) TTS.say(forms(v.fr).say); }, 200);
+      const next = () => { i++; draw(); };
+      const choose = k => {
+        if (answered) return; answered = true;
+        const good = opts[k] === v;
+        mqMark(box, opts, v, k);
+        if (good) right++; else wrong.push(e);
+        const lab = record(e, good, k < 0 ? '' : opts[k].fr);
+        MASTER.know(e.book, e.n, e.fr, good);
+        $('#fb', box).innerHTML = `<div class="feedback ${good ? 'ok' : 'bad'}"><span class="lab">${lab}</span>
+          ${good ? '' : mqAnswerHTML(v, opts, pics, k) + tipBox(wordTip(e.n, v)) + exBox(v)}
+          <div class="drill-actions"><button class="btn small" id="mq-next">${i + 1 >= queue.length ? bi('看结果', 'See the result') : bi('下一个 ›', 'Next ›')}</button></div></div>`;
+        const nb = $('#mq-next', box); nb.onclick = next; nb.focus({ preventScroll: true });
+        if (good) setTimeout(() => { if (nb.isConnected) next(); }, pics ? 1500 : 1000);
+        else TTS.say(forms(v.fr).say);
+      };
+      mqBind(box, opts, choose);
+      const keys = ev => {
+        if (!box.isConnected) return document.removeEventListener('keydown', keys);
+        if (document.querySelector('.deep-ov') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+        if (ev.key >= '1' && ev.key <= '4' && +ev.key <= opts.length) { ev.preventDefault(); choose(+ev.key - 1); }
+        else if (ev.key === 'Enter' && answered) { ev.preventDefault(); next(); }
+      };
+      document.addEventListener('keydown', keys);
+      offKeys = () => document.removeEventListener('keydown', keys);
+    };
     const draw = () => {
+      if (offKeys) { offKeys(); offKeys = null; }
       if (i >= queue.length) {
         const allRight = !wrong.length;
         box.innerHTML = `<div class="drill summary"><p class="kicker" lang="fr">${practice ? bi(`第 ${round - 1} 轮练习`, `Practice round ${round - 1}`) : 'Bilan'}</p>
@@ -2615,7 +2722,7 @@
           <p>${allRight ? (practice ? bi('全部答对了！今天的错题都练会了。', 'All right! You have learned today\'s misses.') : bi('全部答对！', 'All correct!'))
             : practice ? bi(`还有 ${wrong.length} 个没写对，再来一轮。`, `${wrong.length} still wrong — one more round.`)
             : bi('答错的明天会再出现。现在可以先把它们练对。', 'The ones you missed come back tomorrow. Practise them now until they are right.')}</p>
-          ${wrong.length ? `<ul>${wrong.map(e => `<li><span lang="fr">${esc(e.fr)}</span><span class="w-zh">${e.kind === 'cloze' ? esc(e.zh) : G(e)}</span></li>`).join('')}</ul>` : ''}
+          ${wrong.length ? `<ul>${wrong.map(e => `<li><span lang="fr">${esc(e.fr)}</span><span class="w-zh">${itemMean(e)}</span></li>`).join('')}</ul>` : ''}
           <div class="drill-actions" style="justify-content:center">
             ${wrong.length ? `<button class="btn" id="again-wrong">${bi(`练习答错的（${wrong.length}）`, `Practise the misses (${wrong.length})`)}</button>` : ''}
             <a class="btn ${wrong.length ? 'ghost' : ''}" href="#/review">${bi('回到错题本', 'Back to mistake book')}</a>${slipBtn('slip')}</div></div>`;
@@ -2626,25 +2733,28 @@
         return;
       }
       const e = queue[i]; answered = false; stage = 'ask'; peeked = false;
-      const word = e.kind !== 'sentence';
+      if (e.kind === 'meaning') return drawMeaning(e);
+      const word = e.kind !== 'sentence', verb = e.kind === 'verb';
+      const tense = verb && vpTense(e.t);
       box.innerHTML = `<div class="drill">
-        <div class="count">${practice ? bi(`练习 ${round - 1} · `, `Practice ${round - 1} · `) : ''}${i + 1} / ${queue.length} · ${leconName(e.n)}</div>
-        <div class="bar"><i style="width:${i / queue.length * 100}%"></i></div>
-        <div class="prompt${gx(e.pos)}">${e.kind === 'cloze'
+        ${countHTML(e)}
+        <div class="prompt${gx(e.pos)}">${verb
+          ? `<div class="pzh" lang="fr" style="font-family:var(--serif)">${esc(e.verb)} · <b>${esc(VP_PERSON[e.i])}</b></div><div class="ppos">${esc(vpMean(window.VERBDICT.get(e.verb)))} · <span lang="fr">${esc(tense.fr)}</span> <small>${esc(bi(tense.zh, tense.en))}</small></div>`
+          : `${e.kind === 'cloze'
           ? `<div class="pzh long" lang="fr" style="font-family:var(--serif)">${esc(e.zh).replace('____', '<u>&emsp;?&emsp;</u>')}</div><div class="ppos">填出空缺的词</div>`
           : `<div class="pmean ${e.zh.length > 30 ? 'long' : ''}">${MEAN(e)}</div>`}
-          <div class="ppos">${playBtn(promptSay(e))} ${esc(e.kind === 'cloze' ? '' : e.pos || '')}</div></div>
-        ${word ? `<input class="answer-in" id="ans" lang="fr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${bi('用法语写…', 'Write in French…')}">`
+          <div class="ppos">${playBtn(promptSay(e))} ${esc(e.kind === 'cloze' ? '' : e.pos || '')}</div>`}</div>
+        ${word ? `<input class="answer-in" id="ans" lang="fr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${verb ? bi('例如：nous parlons', 'e.g. nous parlons') : bi('用法语写…', 'Write in French…')}">`
           : `<textarea class="answer-in" id="ans" lang="fr" rows="2" autocapitalize="off" spellcheck="false" placeholder="${bi('写出法语句子…', 'Write the French sentence…')}"></textarea>`}
-        ${word ? spotLine(e) : ''}
+        ${e.kind === 'word' ? spotLine(e) : ''}
         <div id="peek"></div>
         <div class="drill-actions"><button class="btn ghost small" id="skip">${bi('不会，看答案', 'Show answer')}</button>
           <button class="btn ghost small peek-btn" id="stuck">${bi('卡住了，先看一眼', 'Stuck — show me first')}</button>
-          ${word ? dysTools() : ''}
+          ${word && !verb ? dysTools() : ''}
           <span class="spacer"></span><span class="kbd"><kbd>Enter</kbd> 检查 / 下一个</span></div>
         <div id="fb"></div></div>`;
       const inp = $('#ans', box); inp.focus();
-      if (store.get('vauto', false)) setTimeout(() => TTS.say(promptSay(e)), 200);
+      if (!verb && store.get('vauto', false)) setTimeout(() => TTS.say(promptSay(e)), 200);   // for a verb the sound would be the answer
       inp.onkeydown = ev => {
         if (ev.key !== 'Enter' || ev.shiftKey) return;
         ev.preventDefault();
@@ -2653,7 +2763,7 @@
       };
       $('#skip', box).onclick = () => check(true);
       $('#stuck', box).onclick = () => peek(e);
-      if (word) bindDys(box, () => answerOf(e), inp);
+      if (word && !verb) bindDys(box, () => answerOf(e), inp);
       // missed 3+ times: look first, then write — so the right spelling is the one that gets practised
       if (!practice && (e.wrong || 0) >= 3) peek(e, true);
     };
@@ -2664,8 +2774,8 @@
       const inp = $('#ans', box), p = $('#peek', box), ans = answerOf(e);
       inp.value = ''; inp.disabled = true; $('#stuck', box).disabled = true;
       p.innerHTML = `<div class="peek-card"><span class="lab">${auto ? bi('这个错过好几次了，先看清楚再写', 'Missed this a few times — look first, then write') : bi('看清楚，记住它', 'Look carefully and remember it')}</span>
-        <div class="peek-ans" lang="fr">${playBtn(e.kind === 'word' ? forms(e.fr).say : e.fr)} ${e.kind === 'word' ? frHTML(ans) : esc(ans)}</div><i class="peek-bar"></i></div>`;
-      TTS.say(e.kind === 'word' ? forms(e.fr).say : e.fr);
+        <div class="peek-ans" lang="fr">${playBtn(itemSay(e))} ${e.kind === 'word' ? frHTML(ans) : esc(ans)}</div><i class="peek-bar"></i></div>`;
+      TTS.say(itemSay(e));
       const ms = Math.min(7000, 2500 + ans.length * 90);
       p.querySelector('.peek-bar').style.animationDuration = ms + 'ms';
       setTimeout(() => {
@@ -2677,7 +2787,7 @@
     // after a mistake: copy the right answer once, with the wrong one cleared away
     const copyCheck = () => {
       const e = queue[i], inp = $('#ans', box), val = inp.value;
-      const ok = e.kind === 'sentence' ? diff(e.fr, val).perfect : checkWord(val, e.fr) === 'ok';
+      const ok = e.kind === 'sentence' ? diff(e.fr, val).perfect : e.kind === 'verb' ? vpAccept(e.fr).map(norm).includes(norm(val)) : checkWord(val, e.fr) === 'ok';
       if (!ok) { inp.classList.remove('shake'); void inp.offsetWidth; inp.classList.add('shake'); return; }
       stage = 'done'; answered = true;
       inp.classList.add('copied'); inp.readOnly = true;
@@ -2687,34 +2797,27 @@
       const e = queue[i], val = $('#ans', box).value;
       if (!val.trim() && !giveUp) return;
       answered = true;
-      const say = e.kind === 'word' ? forms(e.fr).say : e.fr;
+      const say = itemSay(e);
       let good, html, r = 'ok';
       if (e.kind === 'sentence') {
         const d = diff(e.fr, giveUp ? '' : val);
         good = d.perfect; html = giveUp ? esc(e.fr) : marked(e.fr, d.st);
         if (!good && !giveUp) ERRS.sentence(e.fr, val);
+      } else if (e.kind === 'verb') {
+        r = giveUp ? 'bad' : vpCheck(val, e.fr);
+        good = r === 'ok'; html = esc(e.fr) + (r === 'accent' ? ' <span class="kbd">（注意重音）</span>' : '');
       } else {
         r = giveUp ? 'bad' : checkWord(val, e.fr);
         if (r !== 'ok' && !giveUp) ERRS.typed(e.kind === 'word' && e.pos !== '变位' ? closest(e.fr, val) : e.fr, val);
         good = r === 'ok'; html = (e.kind === 'word' ? frHTML(e.fr) : esc(e.fr)) + (r === 'accent' ? ' <span class="kbd">（注意重音）</span>' : '');
       }
       if (good) right++; else wrong.push(e);
-      let lab;
-      if (peeked && good) {
-        if (!practice) SRS.again(e);
-        lab = bi('写对了（先看过答案）· 明天再巩固一次', 'Right (after a look) · once more tomorrow');
-      } else if (practice) {
-        if (good) XP.gain(1, bi('练习答对', 'Practice right'));
-        lab = good ? bi('对了', 'Right') : bi('还没对，等下再来', 'Not yet — it will come back');
-      } else {
-        good ? (SRS.hit(e), XP.gain(3, '复习答对')) : SRS.miss(e, giveUp ? '' : val);
-        const next = good ? GAPS[Math.min((e.box || 0) + 1, GAPS.length - 1)] : 1;
-        lab = good ? `答对了 · ${(e.box || 0) + 1 >= GAPS.length ? '已掌握' : next + ' 天后再复习'}` : '明天再来一次';
-      }
+      const lab = record(e, good, giveUp ? '' : val);
       $('#fb', box).innerHTML = `<div class="feedback ${good ? 'ok' : 'bad'}"><span class="lab">${lab}</span>
         <div class="ans${gx(e.pos)}" lang="fr">${playBtn(say)}<span>${html}</span></div>
         ${!good && !giveUp && e.kind === 'word' && r !== 'accent' ? dysCompare(answerOf(e), val) : ''}
-        ${e.kind === 'word' ? tipBox(e.pos === '变位' ? verbTip(e.zh.split(' · ')[0].replace(/^(se |s')/, '')) : wordTip(e.n, realV(e))) + exBox(realV(e)) : ''}
+        ${!good && !giveUp && e.kind === 'verb' && r !== 'accent' ? dysCompare(e.fr, val.trim()) : ''}
+        ${e.kind === 'word' ? tipBox(e.pos === '变位' ? verbTip(e.zh.split(' · ')[0].replace(/^(se |s')/, '')) : wordTip(e.n, realV(e))) + exBox(realV(e)) : e.kind === 'verb' ? tipBox(verbTip(e.verb)) : ''}
         ${good ? '' : `<p class="copy-note" id="copy-note">${bi('照着上面的正确答案，在输入框里抄一遍', 'Copy the right answer above into the box once')}
           <button class="btn ghost small" id="copy-skip">${bi('跳过', 'Skip')}</button></p>`}</div>`;
       TTS.say(say);
@@ -3091,7 +3194,8 @@
   }
 
   /* ----- Meaning quiz: see the French word, pick its meaning (4 choices; the wrong ones are look-alike words) -----
-     Recognition only: it does not mark words as mastered and does not feed the mistake book (writing does that).
+     Recognition only: it never marks words as mastered. A wrong pick goes to the mistake book as a 'meaning' item,
+     which the daily review asks again in this same form (see reviewDrill).
      Progress is saved after every answer (nh:mquiz:<book>:<n>), so it can be paused and continued. */
   const mqCore = fr => norm(fr).split(' / ')[0].replace(/\([^)]*\)/g, '').replace(/^(le |la |les |l'|un |une |des |du |de la |de l'|d'|un\(e\) )/, '').trim();
   // two meanings that would both be a fair answer (same text, one inside the other, a shared long word)
@@ -3103,50 +3207,90 @@
   };
   const mqLabel = x => { const en = L() === 'zhen' ? (enFill(x).en || '') : ''; return esc(Gt(x)) + (en ? `<span class="en-gloss" lang="en">${esc(en)}</span>` : ''); };
   const mqPic = w => { const m = window.MEM && MEM[w.fr]; return m && m.i && m.i.u && m.i.q !== 0 ? m.i : null; };   // a word's photo, if it is clear enough to be a quiz choice (q: 0 = memory card only)
+  const mqAll = bk => (bk.units || []).flatMap(u => u.lecons.flatMap(l => l.vocab.filter(v => Gt(v)).map(v => ({ ...v, n: l.n }))));
+  let mqWide = null;   // every book: only when one has too few different meanings
+  // where a unit's wrong choices come from: its own words, then the rest of the book (TCF: the same level only)
+  function mqPool(book, lecon) {
+    const own = lecon.vocab.filter((v, k, a) => Gt(v) && a.findIndex(x => x.fr === v.fr) === k), frs = new Set(own.map(v => v.fr));
+    const near = book.wordsOnly ? { units: book.units.filter(u => u.lecons.includes(lecon)) } : book;
+    return [...own.map(v => ({ ...v, n: lecon.n })), ...mqAll(near).filter(v => !frs.has(v.fr) || v.n !== lecon.n)];
+  }
+  // the vocabulary entry behind a mistake-book item, and the pool for its wrong choices
+  function mqEntry(e) {
+    const book = e.book === 'mine' ? mineBook().book : findBook(e.book);
+    const lecons = book ? book.units.flatMap(u => u.lecons) : [];
+    const has = l => l.vocab.some(x => x.fr === e.fr && Gt(x));
+    const lecon = lecons.find(l => l.n === e.n && has(l)) || lecons.find(has) || lecons.find(l => l.n === e.n);
+    const v = (lecon && lecon.vocab.find(x => x.fr === e.fr && Gt(x))) || enFill({ fr: e.fr, zh: e.zh, en: e.en, pos: e.pos, kind: 'word', book: e.book, n: e.n });
+    return { v, pool: lecon ? mqPool(book, lecon) : [] };
+  }
+  // three wrong answers that look like real candidates: same group / type / unit, similar spelling
+  // pics: the choices are photos (only words that have one, never two photos of the same thing); falls back to text when there are too few
+  function mqOptions(v, pool, pics = false) {
+    const mine = Gt(v), a = mqCore(v.fr), tricky = store.get('tricky', true);
+    const rank = list => tricky
+      ? list.filter(x => x.fr !== v.fr).map(x => {
+        const c = mqCore(x.fr), d = lev(a, c);
+        let sc = Math.random() * 2;
+        if (x.g && x.g === v.g) sc += 3;
+        if (x.pos && x.pos === v.pos) sc += 2;
+        if (x.n === v.n) sc += 2;
+        if (d <= 2) sc += 5; else if (d <= 3) sc += 2;
+        let p = 0; while (p < a.length && p < c.length && a[p] === c[p]) p++;
+        if (p >= 4) sc += 3; else if (p >= 3) sc += 1;
+        if (a.length > 4 && c.length > 4 && a.slice(-4) === c.slice(-4)) sc += 1.5;
+        return [sc, x];
+      }).sort((p, q) => q[0] - p[0]).map(t => t[1])
+      : [...shuffle(list.filter(x => x.fr !== v.fr && x.pos === v.pos)), ...shuffle(list.filter(x => x.fr !== v.fr && x.pos !== v.pos))];
+    const seen = [mine], pick = [], imgs = pics ? [mqPic(v).u, mqPic(v).w] : [];
+    const take = list => {
+      for (const x of list) {
+        const m = Gt(x); if (pick.length >= 3) break;
+        if (!m || seen.some(s => mqSame(s, m))) continue;
+        if (pics) { const p = mqPic(x); if (!p || imgs.includes(p.u) || imgs.includes(p.w)) continue; imgs.push(p.u, p.w); }
+        seen.push(m); pick.push(x);
+      }
+    };
+    take(rank(pics ? pool.filter(mqPic) : pool));
+    if (pics && pick.length < 3) return mqOptions(v, pool, false);
+    if (pick.length < 3) { mqWide = mqWide || BOOKS.flatMap(mqAll); take(shuffle(mqWide)); }
+    return { list: shuffle([v, ...pick]), pics };
+  }
+  const mqUsePics = v => store.get('mqpic', true) && !!mqPic(v);
+  const mqExQ = v => (!store.get('mqex', true) || !v.ex || !v.ex[0] ? '' : `<div class="q-ex" lang="fr">${playBtn(v.ex[0])} ${esc(v.ex[0])}</div>`);
+  const mqOptHTML = (o, k, pics) => !pics
+    ? `<button class="opt" data-k="${k}"><span class="opt-n">${k + 1}</span><span class="opt-t">${mqLabel(o)}</span></button>`
+    : `<button class="opt pic" data-k="${k}" aria-label="${bi('图片', 'Picture')} ${k + 1}"><span class="opt-n">${k + 1}</span><img src="${esc(mqPic(o).u)}" alt="" loading="eager" referrerpolicy="no-referrer"><span class="opt-cap"><b lang="fr">${esc(o.fr)}</b><small>${mqLabel(o)}</small></span></button>`;
+  const mqQuestionHTML = (v, opts, pics) => `<div class="prompt choose-prompt${gx(v.pos)}"><div class="q-fr" lang="fr">${playBtn(forms(v.fr).say)} <b>${frHTML(v.fr)}</b></div>
+          <div class="ppos"><span class="pos ${gender(v.pos) ? 'g-' + gender(v.pos) : ''}">${esc(v.pos || '')}</span></div>${mqExQ(v)}</div>
+        <div class="opts${pics ? ' pics' : ''}">${opts.map((o, k) => mqOptHTML(o, k, pics)).join('')}</div>
+        <div class="skip-row"><button class="btn ghost small" id="mq-idk">${bi('不会，看答案', "I don't know · show it")}</button></div>`;
+  function mqBind(box, opts, choose) {
+    $$('.opt', box).forEach(b => b.onclick = () => choose(+b.dataset.k));
+    // a photo that will not load (offline, blocked) turns that choice back into its text meaning
+    $$('.opt.pic img', box).forEach(im => im.onerror = () => {
+      const b = im.closest('.opt'); if (!b) return;
+      const t = document.createElement('span'); t.className = 'opt-t'; t.innerHTML = mqLabel(opts[+b.dataset.k]);
+      im.replaceWith(t); b.classList.add('nopic');
+    });
+    $('#mq-idk', box).onclick = () => choose(-1);
+  }
+  function mqMark(box, opts, v, k) {
+    $$('.opt', box).forEach((b, j) => { b.disabled = true; b.classList.toggle('right', opts[j] === v); b.classList.toggle('wrong', j === k && opts[k] !== v); });
+    $('.opts', box).classList.add('done');   // photo choices reveal their French word + meaning once answered
+    $('#mq-idk', box).disabled = true;
+  }
+  // after a miss: the right word and meaning, and which word the picked choice belongs to
+  const mqAnswerHTML = (v, opts, pics, k) => `<div class="ans${gx(v.pos)}" lang="fr">${playBtn(forms(v.fr).say)} ${frHTML(v.fr)}</div>
+            <div class="mq-mean">${mqLabel(v)}</div>
+            ${k >= 0 ? `<div class="mq-picked"><span class="lab">${pics ? bi('你选的图片是', 'The picture you picked shows') : bi('你选的意思其实是这个词', 'What you picked is the meaning of')}</span>
+              <div class="mq-pk-row"><span class="mq-pk-fr" lang="fr">${playBtn(forms(opts[k].fr).say)} ${frHTML(opts[k].fr)}</span><span class="mq-pk-mean">${mqLabel(opts[k])}</span></div></div>` : ''}`;
   function meaningQuiz(ctx, box) {
     const { book, lecon } = ctx;
     const key = `mquiz:${book.id}:${lecon.n}`, lastKey = `mquiz-last:${book.id}:${lecon.n}`;
     const items = lecon.vocab.filter((v, k, a) => Gt(v) && a.findIndex(x => x.fr === v.fr) === k);
     const by = new Map(items.map(v => [v.fr, v]));
-    const allOf = bk => (bk.units || []).flatMap(u => u.lecons.flatMap(l => l.vocab.filter(v => Gt(v)).map(v => ({ ...v, n: l.n }))));
-    const near = book.wordsOnly ? { units: book.units.filter(u => u.lecons.includes(lecon)) } : book;
-    const pool = [...items.map(v => ({ ...v, n: lecon.n })), ...allOf(near).filter(v => !by.has(v.fr) || v.n !== lecon.n)];
-    let wide = null;   // every book: only when this one has too few different meanings
-    const exQ = v => (!store.get('mqex', true) || !v.ex || !v.ex[0] ? '' : `<div class="q-ex" lang="fr">${playBtn(v.ex[0])} ${esc(v.ex[0])}</div>`);
-
-    // three wrong answers that look like real candidates: same group / type / unit, similar spelling
-    // pics: the choices are photos (only words that have one, never two photos of the same thing); falls back to text when there are too few
-    const options = (v, pics = false) => {
-      const mine = Gt(v), a = mqCore(v.fr), tricky = store.get('tricky', true);
-      const rank = list => tricky
-        ? list.filter(x => x.fr !== v.fr).map(x => {
-          const c = mqCore(x.fr), d = lev(a, c);
-          let sc = Math.random() * 2;
-          if (x.g && x.g === v.g) sc += 3;
-          if (x.pos && x.pos === v.pos) sc += 2;
-          if (x.n === v.n) sc += 2;
-          if (d <= 2) sc += 5; else if (d <= 3) sc += 2;
-          let p = 0; while (p < a.length && p < c.length && a[p] === c[p]) p++;
-          if (p >= 4) sc += 3; else if (p >= 3) sc += 1;
-          if (a.length > 4 && c.length > 4 && a.slice(-4) === c.slice(-4)) sc += 1.5;
-          return [sc, x];
-        }).sort((p, q) => q[0] - p[0]).map(t => t[1])
-        : [...shuffle(list.filter(x => x.fr !== v.fr && x.pos === v.pos)), ...shuffle(list.filter(x => x.fr !== v.fr && x.pos !== v.pos))];
-      const seen = [mine], pick = [], imgs = pics ? [mqPic(v).u, mqPic(v).w] : [];
-      const take = list => {
-        for (const x of list) {
-          const m = Gt(x); if (pick.length >= 3) break;
-          if (!m || seen.some(s => mqSame(s, m))) continue;
-          if (pics) { const p = mqPic(x); if (!p || imgs.includes(p.u) || imgs.includes(p.w)) continue; imgs.push(p.u, p.w); }
-          seen.push(m); pick.push(x);
-        }
-      };
-      take(rank(pics ? pool.filter(mqPic) : pool));
-      if (pics && pick.length < 3) return options(v, false);
-      if (pick.length < 3) { wide = wide || BOOKS.flatMap(allOf); take(shuffle(wide)); }
-      return { list: shuffle([v, ...pick]), pics };
-    };
-    const usePics = v => store.get('mqpic', true) && !!mqPic(v);
+    const pool = mqPool(book, lecon);
 
     function run(st, persist) {
       const total = st.q.length, auto = store.get('vauto', false);
@@ -3159,57 +3303,38 @@
         if (st.i >= total) return finish();
         save();
         const v = by.get(st.q[st.i]), mygen = gen;
-        const { list: opts, pics } = (pre && pre.fr === v.fr && pre.o) || options(v, usePics(v));
+        const { list: opts, pics } = (pre && pre.fr === v.fr && pre.o) || mqOptions(v, pool, mqUsePics(v));
         pre = null;
         answered = false;
-        const optHTML = (o, k) => {
-          if (!pics) return `<button class="opt" data-k="${k}"><span class="opt-n">${k + 1}</span><span class="opt-t">${mqLabel(o)}</span></button>`;
-          return `<button class="opt pic" data-k="${k}" aria-label="${bi('图片', 'Picture')} ${k + 1}"><span class="opt-n">${k + 1}</span><img src="${esc(mqPic(o).u)}" alt="" loading="eager" referrerpolicy="no-referrer"><span class="opt-cap"><b lang="fr">${esc(o.fr)}</b><small>${mqLabel(o)}</small></span></button>`;
-        };
         box.innerHTML = `<div class="drill mq-card">
           <div class="count">${st.i + 1} / ${total}${persist ? ` <span class="kbd">· ${bi('已保存', 'saved')}</span>` : ''}</div>
           <div class="bar"><i style="width:${st.i / total * 100}%"></i></div>
-          <div class="prompt choose-prompt${gx(v.pos)}"><div class="q-fr" lang="fr">${playBtn(forms(v.fr).say)} <b>${frHTML(v.fr)}</b></div>
-            <div class="ppos"><span class="pos ${gender(v.pos) ? 'g-' + gender(v.pos) : ''}">${esc(v.pos || '')}</span></div>${exQ(v)}</div>
-          <div class="opts${pics ? ' pics' : ''}">${opts.map(optHTML).join('')}</div>
-          <div class="skip-row"><button class="btn ghost small" id="mq-idk">${bi('不会，看答案', "I don't know · show it")}</button></div>
+          ${mqQuestionHTML(v, opts, pics)}
           <div class="drill-actions"><button class="btn ghost small" id="mq-pause">${persist ? bi('暂停', 'Pause') : bi('退出', 'Leave')}</button><span class="spacer"></span>
             <span class="kbd"><kbd>1</kbd>–<kbd>4</kbd> ${bi('选择', 'choose')} · <kbd>Enter</kbd> ${bi('下一个', 'next')}</span></div>
           <div id="fb"></div></div>`;
         if (auto) setTimeout(() => { if (gen === mygen && box.isConnected) TTS.say(forms(v.fr).say); }, 200);
         const nv = by.get(st.q[st.i + 1]);
-        if (nv) { pre = { fr: nv.fr, o: options(nv, usePics(nv)) }; if (pre.o.pics) pre.o.list.forEach(o => { const im = new Image(); im.referrerPolicy = 'no-referrer'; im.src = mqPic(o).u; }); }
+        if (nv) { pre = { fr: nv.fr, o: mqOptions(nv, pool, mqUsePics(nv)) }; if (pre.o.pics) pre.o.list.forEach(o => { const im = new Image(); im.referrerPolicy = 'no-referrer'; im.src = mqPic(o).u; }); }
         const choose = k => {
           if (answered) return; answered = true;
           const good = opts[k] === v;
-          $$('.opt', box).forEach((b, j) => { b.disabled = true; b.classList.toggle('right', opts[j] === v); b.classList.toggle('wrong', j === k && !good); });
-          $('.opts', box).classList.add('done');   // photo choices reveal their French word + meaning once answered
-          $('#mq-idk', box).disabled = true;
+          mqMark(box, opts, v, k);
           (good ? st.ok : st.bad).push(v.fr); st.i++; save();
           MASTER.know(book.id, lecon.n, v.fr, good); refreshProg(book, lecon);   // lights the "Meaning" bar; never marks the word as mastered
-          // a wrong pick (or "I don't know") goes to the mistake book, to be written out tomorrow; a right pick never changes mastery or the review schedule
-          if (!good) SRS.miss({ book: book.id, n: lecon.n, kind: 'word', fr: v.fr, zh: v.zh, en: v.en, pos: v.pos });
+          // a wrong pick (or "I don't know") goes to the mistake book, to be asked again tomorrow; a right pick never changes mastery or the review schedule
+          if (!good) SRS.miss({ book: book.id, n: lecon.n, kind: 'meaning', fr: v.fr, zh: v.zh, en: v.en, pos: v.pos }, k < 0 ? '' : opts[k].fr);
           if (good) { XP.gain(1, bi('选意思答对', 'Meaning quiz')); setTimeout(() => { if (gen === mygen && box.isConnected) draw(); }, pics ? 1200 : 650); return; }   // photo choices stay a bit longer so the captions can be read
           $('#fb', box).innerHTML = `<div class="feedback bad">
             <span class="lab">${k < 0 ? bi('答案', 'Answer') : bi('不对，正确答案是', 'Not quite — the answer is')}</span>
-            <div class="ans${gx(v.pos)}" lang="fr">${playBtn(forms(v.fr).say)} ${frHTML(v.fr)}</div>
-            <div class="mq-mean">${mqLabel(v)}</div>
-            ${k >= 0 ? `<div class="mq-picked"><span class="lab">${pics ? bi('你选的图片是', 'The picture you picked shows') : bi('你选的意思其实是这个词', 'What you picked is the meaning of')}</span>
-              <div class="mq-pk-row"><span class="mq-pk-fr" lang="fr">${playBtn(forms(opts[k].fr).say)} ${frHTML(opts[k].fr)}</span><span class="mq-pk-mean">${mqLabel(opts[k])}</span></div></div>` : ''}
-            <span class="lab mq-booked">${bi('已加入错题本：明天复习，要把这个词写出来', 'Added to the mistake book: tomorrow you will write this word out')}</span>
+            ${mqAnswerHTML(v, opts, pics, k)}
+            <span class="lab mq-booked">${bi('已加入错题本：明天复习，还是选意思', 'Added to the mistake book: tomorrow it is asked again as a meaning question')}</span>
             ${tipBox(wordTip(lecon.n, v))}${exBox(v)}
             <div class="drill-actions"><button class="btn small" id="mq-next">${st.i >= total ? bi('看结果', 'See the result') : bi('下一个 ›', 'Next ›')}</button></div></div>`;
           $('#mq-next', box).onclick = draw; $('#mq-next', box).focus({ preventScroll: true });
           TTS.say(forms(v.fr).say);
         };
-        $$('.opt', box).forEach(b => b.onclick = () => choose(+b.dataset.k));
-        // a photo that will not load (offline, blocked) turns that choice back into its text meaning
-        $$('.opt.pic img', box).forEach(im => im.onerror = () => {
-          const b = im.closest('.opt'); if (!b) return;
-          const t = document.createElement('span'); t.className = 'opt-t'; t.innerHTML = mqLabel(opts[+b.dataset.k]);
-          im.replaceWith(t); b.classList.add('nopic');
-        });
-        $('#mq-idk', box).onclick = () => choose(-1);
+        mqBind(box, opts, choose);
         $('#mq-pause', box).onclick = leave;
         const keys = e => {
           if (!box.isConnected) return document.removeEventListener('keydown', keys);
@@ -3229,7 +3354,7 @@
           <div class="score">${score}%</div>
           <p>${bi(`${total} 个里选对 ${st.ok.length} 个${bonus ? ` · 完成奖励 +${bonus} 分` : ''}`, `${st.ok.length} of ${total} right${bonus ? ` · +${bonus} points for finishing` : ''}`)}</p>
           ${missed.length ? `<ul>${missed.map(v => `<li><span lang="fr">${playBtn(forms(v.fr).say)} ${esc(v.fr)}</span><span class="w-zh">${mqLabel(v)}</span></li>`).join('')}</ul>
-            <p class="kbd">${bi('这些词已经进了错题本，明天复习时要写出来。这个测验不算掌握，要记牢拼写去「默写」里写。', 'These words are now in the mistake book: tomorrow you will write them out. This quiz does not count as mastered; spelling is learned in Dictation.')}</p>` :`<p>${bi('全部选对，很棒。', 'Every word right. Great work!')}</p>`}
+            <p class="kbd">${bi('这些词已经进了错题本，明天复习时还是选意思。这个测验不算掌握，要记牢拼写去「默写」里写。', 'These words are now in the mistake book: tomorrow they are asked again as meaning questions. This quiz does not count as mastered; spelling is learned in Dictation.')}</p>` :`<p>${bi('全部选对，很棒。', 'Every word right. Great work!')}</p>`}
           <div class="drill-actions" style="justify-content:center">
             ${missed.length ? `<button class="btn" id="mq-missed">${bi(`只练选错的（${missed.length}）`, `Quiz the misses (${missed.length})`)}</button>` : ''}
             <button class="btn ${missed.length ? 'ghost' : ''}" id="mq-again">${bi('再测一次', 'Quiz again')}</button>
@@ -3249,8 +3374,8 @@
     box.innerHTML = `<div class="drill summary test-intro mq-card">
       <p class="kicker" lang="fr">Quiz de sens</p>
       <h2 style="font-size:30px;margin-bottom:10px">${bi('选意思', 'Meaning quiz')}</h2>
-      <p class="hint-text" style="margin:0 0 18px">${bi(`看到法语词，从 4 个选项里选出它的意思，这一课 ${items.length} 个词，不用打字。错的选项是长得像的词，要看仔细。<br>选对的词会点亮上面的「选意思」进度条，但<b>不算掌握</b>；<b>选错的词会进错题本</b>，之后要写出来复习。「默写」那条进度条只看你写对的词，记住拼写要靠默写。`,
-        `You see a French word and pick its meaning from 4 choices: all ${items.length} words of this unit, no typing. The wrong choices are look-alike words, so read carefully.<br>Right answers fill the "Meaning" bar above, but they do <b>not</b> count as mastered. <b>Wrong answers go into the mistake book</b>, where you write the word out to review it. The "Dictation" bar only counts words you wrote correctly: spelling is learned there.`)}</p>
+      <p class="hint-text" style="margin:0 0 18px">${bi(`看到法语词，从 4 个选项里选出它的意思，这一课 ${items.length} 个词，不用打字。错的选项是长得像的词，要看仔细。<br>选对的词会点亮上面的「选意思」进度条，但<b>不算掌握</b>；<b>选错的词会进错题本</b>，复习时还是选意思。「默写」那条进度条只看你写对的词，记住拼写要靠默写。`,
+        `You see a French word and pick its meaning from 4 choices: all ${items.length} words of this unit, no typing. The wrong choices are look-alike words, so read carefully.<br>Right answers fill the "Meaning" bar above, but they do <b>not</b> count as mastered. <b>Wrong answers go into the mistake book</b>, where they are reviewed as meaning questions. The "Dictation" bar only counts words you wrote correctly: spelling is learned there.`)}</p>
       ${last ? `<p class="kbd">${bi('上次：', 'Last time: ')}${last.score}% · ${last.date}</p>` : ''}
       ${saved ? `<p class="kbd" style="margin-bottom:10px">${bi(`有一场没做完的：${saved.i} / ${saved.q.length}`, `An unfinished quiz: ${saved.i} / ${saved.q.length}`)}</p>` : ''}
       <label class="kbd tricky-opt"><input type="checkbox" id="mq-ex" ${store.get('mqex', true) ? 'checked' : ''}> ${bi('在每个词下面显示一个例句', 'Show a small example sentence under each word')}</label>
@@ -3376,7 +3501,7 @@
   }
   // a mistake-book item only stores fr / zh / en / pos: look up the real vocabulary entry (own tip, example) for tips and memory aids
   const realV = e => {
-    if (!e || e.kind !== 'word' || e.pos === '变位') return e;
+    if (!e || !isWord(e) || e.pos === '变位') return e;
     const b = findBook(e.book), f = b && findLecon(b, e.n), v = f && f.lecon.vocab.find(x => x.fr === e.fr);
     return v || e;
   };
