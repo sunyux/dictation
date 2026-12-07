@@ -1,0 +1,33 @@
+# Unité 7 extra words, not in the NLF sheet: the user's list of furniture room by room (salon, entrée, cuisine, chambre, bureau, salle de bains), 2026-12-07.
+# Examples and tips written for the site.
+# fr|pos|zh|en|example|example zh|example en|tip zh|tip en|word to blank in the example (optional)
+Un plaid|m|毯子（搭在沙发上的薄毯）|A throw / blanket|Je mets un plaid sur le canapé.|我在沙发上铺一条毯子。|I put a throw on the sofa.|来自英语 {plaid}（格子呢），读 [plɛd]，d 要发音|from English {plaid}; the d is pronounced
+Un meuble TV|m|电视柜|A TV stand|La télé est sur le meuble TV.|电视放在电视柜上。|The TV is on the TV stand.|{meuble} 家具 + TV（读 [te.ve]）|{meuble} furniture + TV (said "té-vé")
+Une enceinte / Des enceintes|f|音箱|A speaker / Speakers|J'écoute de la musique avec mon enceinte.|我用音箱听音乐。|I listen to music with my speaker.|同一个词做形容词是「怀孕的」：elle est {enceinte}|as an adjective it means "pregnant": elle est {enceinte}
+Un rideau|m|窗帘|A curtain|Ferme les rideaux, s'il te plaît.|请把窗帘拉上。|Close the curtains, please.|复数 {rideaux}：-eau 变 -eaux|plural {rideaux}: -eau becomes -eaux
+Une table à manger|f|餐桌|A dining table|La table à manger est dans le salon.|餐桌在客厅里。|The dining table is in the living room.|{table} 桌子 + {à manger} 用来吃饭的|{table} + {à manger} "for eating"
+Un cadre|m|相框；画框|A (picture) frame|Il y a une photo de ma famille dans ce cadre.|这个相框里有一张我家人的照片。|There is a photo of my family in this frame.|{cadre} = 框；un {cadre} 也指公司里的「管理人员」|{cadre} = frame; un {cadre} is also a manager / executive
+Une dame-jeanne|f|大肚玻璃瓶|A demijohn (big glass bottle)|Elle met des fleurs dans une dame-jeanne.|她把花插在大肚玻璃瓶里。|She puts flowers in a demijohn.|字面是「珍妮女士」，英语 demijohn 就来自它。视频里说连高级学习者也可能不认识|literally "Lady Jane"; English demijohn comes from it
+Un escabeau|m|脚凳；梯凳|A step stool / Stepladder|Je monte sur l'escabeau pour ouvrir le placard.|我站上梯凳去开柜子。|I climb on the stepladder to open the cupboard.|够高处的柜子用；读 [ɛs.ka.bo]，复数 {escabeaux}|used to reach high shelves; plural {escabeaux}
+Un porte-manteau|m|衣帽架|A coat rack|Je mets ma veste sur le porte-manteau.|我把外套挂在衣帽架上。|I hang my jacket on the coat rack.|{porter} 拿、挂 + {manteau} 大衣；也写成一个词 {portemanteau}|{porter} carry + {manteau} coat; also spelt {portemanteau}
+Un manteau|m|大衣|A coat|J'accroche mon manteau dans l'entrée.|我把大衣挂在玄关。|I hang my coat in the hallway.|复数 {manteaux}；挂在 {porte-manteau}（衣帽架）上|plural {manteaux}; it hangs on the {porte-manteau}
+Un coffre|m|箱子；保险箱|A chest / A safe|Il range ses jouets dans un coffre.|他把玩具收在箱子里。|He keeps his toys in a chest.|专指保险箱要说 un {coffre-fort}（fort 坚固）；汽车后备箱也叫 le {coffre}|a safe proper is un {coffre-fort}; a car boot is also le {coffre}
+Un ventilateur|m|风扇|A fan|Il fait chaud, allume le ventilateur.|天很热，打开风扇吧。|It's hot, turn on the fan.|{vent} 风；像英语 ventilate|{vent} wind; like English ventilate
+Un banc|m|长凳|A bench|Je m'assois sur le banc pour mettre mes chaussures.|我坐在长凳上穿鞋。|I sit on the bench to put on my shoes.|c 不发音，读 [bɑ̃]；和英语 bench、bank 同源|silent c; related to English bench and bank
+Un meuble à chaussures|m|鞋柜|A shoe cabinet|Range tes chaussures dans le meuble à chaussures.|把你的鞋放进鞋柜。|Put your shoes away in the shoe cabinet.|{meuble} 家具 + {à chaussures} 放鞋的|{meuble} furniture + {à chaussures} for shoes|meuble
+Une chaussure|f|鞋|A shoe|J'ai perdu une chaussure.|我丢了一只鞋。|I lost a shoe.|常用复数 des {chaussures}；{chausser} = 穿鞋|usually plural: des {chaussures}
+Un lave-vaisselle|m|洗碗机|A dishwasher|Je mets les assiettes dans le lave-vaisselle.|我把盘子放进洗碗机。|I put the plates in the dishwasher.|{laver} 洗 + {vaisselle} 餐具；faire la {vaisselle} = 洗碗|{laver} wash + {vaisselle} dishes
+Une horloge|f|钟|A clock|L'horloge de la cuisine est en retard.|厨房的钟慢了。|The kitchen clock is slow.|挂墙上的钟；手表是 une {montre}。h 不发音：l'{horloge}|a clock on the wall; a watch is une {montre}
+Une couette|f|被子|A duvet|En hiver, j'ai une couette épaisse.|冬天我盖厚被子。|In winter I have a thick duvet.|des {couettes} 也指两边扎的小辫子|des {couettes} are also pigtails
+Une table de chevet|f|床头柜|A bedside table|Mon téléphone est sur la table de chevet.|我的手机在床头柜上。|My phone is on the bedside table.|{chevet} 床头：{table} + de {chevet}|{chevet} = bedhead
+Une lampe de chevet|f|床头灯|A bedside lamp|J'allume la lampe de chevet pour lire.|我打开床头灯看书。|I turn on the bedside lamp to read.|{lampe} 灯 + de {chevet} 床头的|{lampe} + de {chevet} (bedhead)
+Une commode|f|五斗柜|A chest of drawers|Mes pulls sont dans la commode.|我的毛衣在五斗柜里。|My sweaters are in the chest of drawers.|做形容词是「方便的」：c'est {commode}|as an adjective it means "handy, convenient"
+Un portant|m|挂衣架|A clothes rack|Ses robes sont sur un portant dans sa chambre.|她的裙子挂在卧室的挂衣架上。|Her dresses hang on a clothes rack in her bedroom.|来自 {porter}（拿、挂）；服装店里挂衣服的架子也叫 {portant}|from {porter} (to carry, to hold)
+Une tringle|f|挂衣杆|A rail|Les cintres sont sur la tringle.|衣架挂在挂衣杆上。|The hangers are on the rail.|une {tringle à rideaux} = 窗帘杆|une {tringle à rideaux} = a curtain rail
+Un placard|m|壁橱；柜子|A cupboard / Closet|Les verres sont dans le placard.|杯子在柜子里。|The glasses are in the cupboard.|假朋友：英语 placard 是「标语牌」|false friend: English placard is a sign
+Une chaise de bureau|f|办公椅|An office chair|Ma chaise de bureau est confortable.|我的办公椅很舒服。|My office chair is comfortable.|{chaise} 椅子 + de {bureau} 办公用的|{chaise} + de {bureau}
+Une imprimante|f|打印机|A printer|L'imprimante ne marche plus.|打印机坏了。|The printer doesn't work anymore.|{imprimer} 打印 → {imprimante} 打印机|{imprimer} to print → {imprimante}
+Un meuble de salle de bains / Un meuble vasque|m|浴室柜|A bathroom cabinet / Vanity unit|Les serviettes sont dans le meuble de salle de bains.|毛巾在浴室柜里。|The towels are in the bathroom cabinet.|{meuble} 家具；{vasque} 盆形的洗手盆|{meuble} furniture; {vasque} basin|meuble
+Un double lavabo / Une double vasque|n|双洗手池|A double sink / Double basin|Avec un double lavabo, on peut se brosser les dents ensemble.|有了双洗手池，我们可以一起刷牙。|With a double sink, we can brush our teeth together.|{lavabo} 来自 {laver}（洗）；{vasque} 是盆形的洗手池|{lavabo} comes from {laver} (to wash)|lavabo
+Un miroir|m|镜子|A mirror|Je me regarde dans le miroir.|我照镜子。|I look at myself in the mirror.|≈ 英语 {mirror}|like English {mirror}
+Une machine à laver|f|洗衣机|A washing machine|Le linge est dans la machine à laver.|衣服在洗衣机里。|The laundry is in the washing machine.|{machine} + à {laver} 用来洗的；也说 un {lave-linge}|{machine} + à {laver}; also un {lave-linge}

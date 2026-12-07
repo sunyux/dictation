@@ -16,7 +16,7 @@
 16|办公室；书桌|m|他在他的办公室工作。|{bureau} 办公室也指书桌|office and desk
 17|蟑螂|m|厨房里有一只蟑螂！|{cafard} 蟑螂；avoir le cafard = 情绪低落|avoir le cafard = feel down
 18|卡车|m|卡车是红色的。|{camion}|{camion}
-19|沙发|m|沙发很舒服。|{canapé} 沙发，也指开胃小点|{canapé}
+19|沙发|m|沙发很舒服。|{canapé} 沙发，也指开胃小点；un {canapé trois places} = 三人座沙发|{canapé} sofa (also a party snack); un {canapé trois places} = a three-seater
 20|冰柜|m|冷冻柜里有冰淇淋。|{congeler} 冷冻 → {congélateur}|congeler → congélateur
 21|走廊|m|走廊很长。|{couloir} 读 [kulwaʁ]|{couloir}
 22|课；课程|m|课九点开始。|{cours} 课，s 不发音|{cours}
@@ -29,7 +29,7 @@
 29|大厅|m|在楼里的大厅等我。|{hall} 同英语 {hall}|English hall
 30|楼房；大楼|m|我住在一栋大楼里。|{immeuble} 公寓楼|apartment building
 31|报纸；日记|m|他每天早上读报。|{journal}：日 jour 的派生|from jour
-32|床|m|我去睡觉。|aller au lit = 去睡觉|aller au lit
+32|床|m|我去睡觉。|aller au lit = 去睡觉；un {lit simple} 单人床，un {lit double} 双人床|aller au lit = go to bed; un {lit simple} single bed, un {lit double} double bed
 33|垃圾房|m|我把垃圾袋放进垃圾房。|{local} 房间 + {à poubelles}|{local} + {à poubelles}
 34|自行车房|m|我的自行车在车库。|{local} + {à vélo}|{local} + {à vélo}
 35|房租|m|房租很贵。|{loyer} 读 [lwaje]|{loyer}

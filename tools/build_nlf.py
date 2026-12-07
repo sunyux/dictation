@@ -1,5 +1,6 @@
 """Build nlf-data.js (the NLF · Road to A1 vocabulary book) from tools/nlf/sheet.json (the Google Sheet)
-and tools/nlf/uN.txt (zh meaning, zh example, memory tips; one line per sheet row, same order)."""
+and tools/nlf/uN.txt (zh meaning, zh example, memory tips; one line per sheet row, same order).
+Words that are not in the sheet go in tools/nlf/uN_extra.txt (one full entry per line, see that file's header)."""
 import json, re, os, sys
 HERE = os.path.dirname(__file__)
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'a1'
@@ -61,6 +62,8 @@ ACC_EXTRA = {  # hand-set accepted answers where the sheet wording is not a plai
  'Un(e) plombier / plombière': ['Un plombier', 'Une plombière', 'Un plombier / plombière', 'Un(e) plombier / plombière'],
  'Une ordonnance': None, 'Des peines, des chagrins': ['Des peines', 'Des chagrins', 'Des peines, des chagrins'], "Dieu (avec un D majuscule et pas d'article)": ['Dieu'], 'Boire "cul sec"': ['Boire cul sec', 'Boire "cul sec"'],
  'Faire du [taille]': ['Faire du', 'Faire du 42'], 'Sortir + COD': ['Sortir'], 'Un T1, un T2, ...': ['Un T1', 'Un T2', 'Un T1, un T2'],
+ 'Un porte-manteau': ['Un porte-manteau', 'Un portemanteau'],
+ 'Un meuble de salle de bains / Un meuble vasque': ['Un meuble de salle de bains', 'Un meuble de salle de bain', 'Un meuble vasque', 'Un meuble de salle de bains / Un meuble vasque'],
 }
 def clean(s): return re.sub(r'\s+', ' ', s.replace('\\', '')).strip()
 def strip_q(s): return s.replace('"', '') if s.count('"') == 2 and s[0] == '"' and s[-1] == '"' else s
@@ -175,6 +178,27 @@ for u in sorted(int(k) for k in sheet):
             if b: cloze.append(b)
             else: nocloze += 1
         if not re.search(r'[\u4e00-\u9fff]', tip_zh): tip_zh = tip_en = ''   # a tip that only repeats the word is no tip
+        v['tip'] = tip_zh; v['tipEn'] = tip_en
+        vocab.append(v); tot += 1
+    # words added by hand (not in the sheet): fr|pos|zh|en|example|example zh|example en|tip zh|tip en|word to blank
+    xf = os.path.join(HERE, 'nlf', f"{CFG['pre']}{u}_extra.txt")
+    for ln in (open(xf, encoding='utf-8') if os.path.exists(xf) else []):
+        if not ln.strip() or ln.startswith('#'): continue
+        x = ln.rstrip('\n').split('|'); x += [''] * (10 - len(x))
+        assert len(x) == 10, (u, x)
+        fr, p, zh, en, ex_fr, ex_zh, ex_en, tip_zh, tip_en, bw = [clean(y) for y in x]
+        assert fr and zh and p in POS, (u, fr, p)
+        assert all(fr != w['fr'] for w in vocab), ('already in unit', u, fr)
+        g, pp = POS[p]   # the pos is set by hand here: 'n' only when the forms differ in gender
+        v = {'g': g, 'zh': zh, 'pos': pp, 'fr': fr}
+        if en: v['en'] = en
+        v['acc'] = accept(fr); v['say'] = say_of(fr)
+        if ex_fr:
+            v['ex'] = [ex_fr, ex_zh, ex_en]
+            text.append({'zh': ex_zh, 'fr': ex_fr, 'en': ex_en})
+            b = (bw and blank_fixed(ex_fr, bw)) or blank(ex_fr, fr)
+            if b: cloze.append(b)
+            else: nocloze += 1
         v['tip'] = tip_zh; v['tipEn'] = tip_en
         vocab.append(v); tot += 1
     # group by part of speech like the other book
