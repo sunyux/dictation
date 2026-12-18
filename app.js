@@ -368,7 +368,8 @@
         let v = raw;
         try {
           const a = JSON.parse(raw), b = cur ? JSON.parse(cur) : null;
-          if (b && (k === 'nh:srs' || k === 'nh:vsrs')) { for (const [id, e] of Object.entries(a)) if (!b[id] || (e.last || '') > (b[id].last || '')) b[id] = e; v = JSON.stringify(b); }
+          if (k === 'nh:grp' && cur) continue;   // the group being studied right now stays as it is on this device
+          if (b && (k === 'nh:srs' || k === 'nh:vsrs' || k === 'nh:ebb')) { for (const [id, e] of Object.entries(a)) if (!b[id] || (e.last || '') > (b[id].last || '')) b[id] = e; v = JSON.stringify(b); }
           else if (b && k.startsWith('nh:master:')) { b.w = { ...a.w, ...b.w }; b.t = { ...a.t, ...b.t }; b.test = b.test || a.test; v = JSON.stringify(b); }
           else if (b && k === 'nh:log') { for (const [d, e] of Object.entries(a)) if (!b[d] || b[d].xp < e.xp) b[d] = e; v = JSON.stringify(b); }
           else if (b && k === 'nh:stamps') v = JSON.stringify({ ...a, ...b });
@@ -2150,14 +2151,14 @@
         || fr.find(v => /premium|enhanced|amélie|amelie|thomas|google/i.test(v.name))
         || fr[0] || this.voices[0] || null;
     },
-    say(text, onend, retried = false) {
+    say(text, onend, retried = false, slow = false) {
       if (!this.ok) { onend && onend(); return; }
       if (!this.voice) this.pick();
       const my = this.tok = (this.tok || 0) + 1;
       speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text.replace(/^–\s*/, '').replace(/…/g, ', ').replace(/[¹²³*]/g, ''));
       u.lang = 'fr-FR'; if (this.voice && !retried) u.voice = this.voice;
-      u.rate = settings.rate;
+      u.rate = slow ? Math.max(0.4, Math.min(settings.rate, 1) * 0.6) : settings.rate;   // slow = 60% of the chosen speed
       u.volume = settings.volume;
       let done = false, started = false;
       const fin = () => { if (!done) { done = true; onend && onend(); } };
@@ -2165,14 +2166,14 @@
       u.onend = fin;
       // a chosen voice that fails (offline network voice, revoked, …): try once with the browser's default French voice
       u.onerror = e => {
-        if (!retried && my === this.tok && e && e.error !== 'canceled' && e.error !== 'interrupted') { done = true; this.voice = null; this.say(text, onend, true); } else fin();
+        if (!retried && my === this.tok && e && e.error !== 'canceled' && e.error !== 'interrupted') { done = true; this.voice = null; this.say(text, onend, true, slow); } else fin();
       };
       // some browsers drop speak() when it comes right after cancel(), or leave the queue paused
       setTimeout(() => {
         if (my !== this.tok || done) return;
         if (speechSynthesis.paused) speechSynthesis.resume();
         speechSynthesis.speak(u);
-        setTimeout(() => { if (my === this.tok && !done && !started && !speechSynthesis.speaking && !speechSynthesis.pending && !retried) { done = true; this.voice = null; this.say(text, onend, true); } }, 1500);
+        setTimeout(() => { if (my === this.tok && !done && !started && !speechSynthesis.speaking && !speechSynthesis.pending && !retried) { done = true; this.voice = null; this.say(text, onend, true, slow); } }, 1500);
       }, 60);
     },
     stop() { if (this.ok) speechSynthesis.cancel(); },
@@ -2185,20 +2186,26 @@
     mic: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>',
   };
   const playBtn = (text, extra = '') => `<button class="play ${extra}" data-say="${esc(text)}" aria-label="朗读" title="朗读">${ICON.play}</button>`;
+  // slow reading (60% of the chosen speed): the same button with a snail-slow label
+  const slowBtn = (text, extra = '') => `<button class="play slow ${extra}" data-say="${esc(text)}" data-slow="1" aria-label="${bi('慢速朗读', 'Read slowly')}" title="${bi('慢速朗读', 'Read slowly')}">${bi('慢', 'slow')}</button>`;
   /* NLF books keep their in-depth cards in deep-nlf/<a1|a2|b>-<zh|en>.js, loaded the first time the book is opened */
   const DEEP_FILE = { nlf: 'a1', 'nlf-a2': 'a2', 'nlf-b': 'b' };
   const MEM_FILES = new Set(['a1', 'a2', 'b']);   // books that also have pictures + memory tricks (deep-nlf/<k>-mem.js)
+  const X_FILES = new Set(['a1']);   // books with deep-nlf/<k>-x.js: French definition, register labels, antonyms, word formation
+  const DEEPX_V = 2;
+  const REG = { c: ['courant', '标准', 'standard'], f: ['familier', '口语', 'informal'], s: ['soutenu', '书面·正式', 'formal'] };
+  const regTag = r => REG[r] ? `<em class="reg r-${r}"><span lang="fr">${REG[r][0]}</span><small>${bi(REG[r][1], REG[r][2])}</small></em>` : '';
   const deepLoads = {};
   const hasDeep = fr => !!((window.DEEP && DEEP[fr]) || (window.DEEP_EN && DEEP_EN[fr]));
   function deepNeeds(bookId) {
     const k = DEEP_FILE[bookId]; if (!k) return [];
-    return [L() !== 'en' && k + '-zh', L() !== 'zh' && k + '-en', MEM_FILES.has(k) && k + '-mem'].filter(Boolean);
+    return [L() !== 'en' && k + '-zh', L() !== 'zh' && k + '-en', MEM_FILES.has(k) && k + '-mem', X_FILES.has(k) && k + '-x'].filter(Boolean);
   }
   const deepReady = bookId => deepNeeds(bookId).every(k => deepLoads[k] === true);
   function loadDeep(bookId) {
     return Promise.all(deepNeeds(bookId).map(k => deepLoads[k] === true ? 0 : (deepLoads[k] = deepLoads[k] || new Promise(res => {
       const sc = document.createElement('script');
-      sc.src = `deep-nlf/${k}.js?v=${k.endsWith('-mem') ? 3 : 1}`;   // memory files were rebuilt after the picture review
+      sc.src = `deep-nlf/${k}.js?v=${k.endsWith('-mem') ? 3 : k.endsWith('-x') ? DEEPX_V : 1}`;   // memory files were rebuilt after the picture review
       sc.onload = () => { deepLoads[k] = true; res(); };
       sc.onerror = () => { deepLoads[k] = true; res(); };
       document.head.appendChild(sc);
@@ -2210,36 +2217,69 @@
     const d = en || (window.DEEP && DEEP[fr]) || (window.DEEP_EN && DEEP_EN[fr]); if (!d) return;
     const cog = window.DEEP_EN && DEEP_EN[fr] && DEEP_EN[fr].cog;
     const word = fr.replace(/\s*\(pl\..*\)$/, '');
-    const exHTML = d => `<ul class="dp-ex">${d.ex.map(([f, z]) => `<li><span lang="fr">${playBtn(f)} ${esc(f)}</span><small>${esc(z)}</small></li>`).join('')}</ul>`;
+    const xs = window.DEEPX && DEEPX[fr];
+    const bil = (zh, en) => L() === 'en' ? esc(en) : L() === 'zhen' ? esc(zh) + `<small class="en-gloss" lang="en">${esc(en)}</small>` : esc(zh);
+    // 2 examples from the card, each labelled with its register, plus (when there is a natural one) a third in a contrasting register
+    const exHTML = d => {
+      const rows = d.ex.map(([f, z], i) => [f, z, xs && xs.rg && xs.rg[i]]);
+      if (xs && xs.x3) rows.push([xs.x3[0], L() === 'en' ? xs.x3[2] : xs.x3[1], xs.x3[3]]);
+      return `<ul class="dp-ex">${rows.map(([f, z, r]) => `<li><span lang="fr">${playBtn(f)} ${esc(f)}</span> ${regTag(r)}<small>${esc(z)}</small></li>`).join('')}</ul>`
+        + (xs && xs.cx ? `<p class="dp-cx">${bil(xs.cx[0], xs.cx[1])}</p>` : '');
+    };
+    const morHTML = () => {
+      const m = xs && xs.mo; if (!m) return '';
+      const rows = [['Préfixe', bi('前缀', 'Prefix'), m[0]], ['Racine', bi('词根', 'Root'), m[1]], ['Suffixe', bi('后缀', 'Suffix'), m[2]]].filter(r => r[2] && r[2][0]);
+      return `<table class="dp-mo">${rows.map(([f, lab, a]) => `<tr><td class="dp-mo-k"><span lang="fr">${f}</span>${lab}</td><td lang="fr"><b>${esc(a[0])}</b></td><td>${esc(L() === 'en' ? a[2] : a[1])}</td></tr>`).join('')}</table>`
+        + (m[3] ? `<p>${bil(m[3], m[4] || m[3])}</p>` : '');
+    };
+    const verbHTML = () => {
+      if (!/^v/i.test(d.pos) || !window.VERBDICT) return '';
+      const inf = fr.replace(/\s*\((s'|se)\)/, '').replace(/^(s'|se )/i, '').trim().toLowerCase(), c = VERBDICT.get(inf);
+      if (!c) return '';
+      return `<div class="dp-conj">${['present', 'pc'].map(t => { const T = VERBDICT.TENSES.find(x => x.id === t); return `<div><h4><span lang="fr">${T.fr}</span> <small>${bi(T.zh, T.en)}</small></h4><ul lang="fr">${c.lines[t].map(l => `<li>${esc(l)}</li>`).join('')}</ul></div>`; }).join('')}</div>
+        <p class="dp-aux">${bi('复合过去时助动词', 'Past-tense helper')}${CL()}<b lang="fr">${c.aux}</b> · <a href="#/verbes/${encodeURIComponent(inf)}">${bi('完整变位表', 'Full table')}</a></p>`;
+    };
     const coHTML = d => `<ul class="dp-co">${d.co.map(([f, z]) => `<li><b lang="fr">${esc(f)}</b> ${esc(z)}</li>`).join('')}</ul>`;
-    const syHTML = d => `<table class="dp-sy">${d.sy.map(([w, r, n]) => `<tr><td lang="fr">${esc(w)}</td><td class="dp-reg">${esc(r)}</td><td>${esc(n)}</td></tr>`).join('')}</table>`;
+    const syHTML = d => {
+      const have = new Set(d.sy.map(r => String(r[0]).toLowerCase()));
+      const an = ((xs && xs.an) || []).filter(a => !have.has(String(a[0]).toLowerCase()));
+      return `<table class="dp-sy">${d.sy.map(([w, r, n]) => `<tr><td lang="fr">${esc(w)}</td><td class="dp-reg">${esc(r)}</td><td>${esc(n)}</td></tr>`).join('')}`
+        + an.map(([w, z, e]) => `<tr><td lang="fr">${esc(w)}</td><td class="dp-reg">antonyme</td><td>${esc(L() === 'en' ? 'Opposite: ' + e : '反义词：' + z)}</td></tr>`).join('') + '</table>';
+    };
     const tryHTML = (q, d) => `<div class="dp-try"><p class="dp-q">${bi('试着翻译', 'Translate')}${CL()}<b>${esc(q)}</b></p>
           <textarea class="answer-in" lang="fr" rows="2" autocapitalize="off" spellcheck="false" placeholder="${bi('用法语写…', 'Write in French…')}"></textarea>
           <button class="btn small dp-show">${bi('对照参考答案', 'Compare with the answer')}</button>
           <div class="dp-ans" hidden><p lang="fr">${playBtn(d.tr.fr)} <b>${esc(d.tr.fr)}</b></p><p lang="fr" class="dp-alt">${bi('更口语', 'More casual')}${CL()}${esc(d.tr.alt)}</p><p class="dp-note">${esc(d.tr.note)}</p></div></div>`;
-    const sec = (n, zh, frT, body) => `<section class="dp-sec"><h3><b>${n}</b> ${zh} <span lang="fr">${frT}</span></h3>${body}</section>`;
+    let secN = 0;   // sections are numbered as they appear; a section with no body is left out
+    const sec = (n, zh, frT, body) => body ? `<section class="dp-sec"><h3><b>${++secN}</b> ${zh} <span lang="fr">${frT}</span></h3>${body}</section>` : '';
+    const fdBody = xs && xs.fd ? `<p class="dp-fd" lang="fr">${esc(xs.fd)}</p>` : '';
+    const sayAll = forms(fr).say;
     const ov = document.createElement('div');
     ov.className = 'deep-ov';
     ov.innerHTML = `<div class="deep-box" role="dialog" aria-label="${esc(word)}">
       <button class="deep-x" aria-label="${bi('关闭', 'Close')}">×</button>
-      <header class="dp-head${gx(d.pos)}"><h2 lang="fr">${playBtn(forms(fr).say)} ${esc(word)}</h2><p class="dp-pos">${esc(d.pos)}</p></header>
+      <header class="dp-head${gx(d.pos)}"><h2 lang="fr">${playBtn(forms(fr).say)} ${slowBtn(forms(fr).say)} ${esc(word)}</h2><p class="dp-pos">${esc(d.pos)}</p></header>
       ${en ? [
         sec(1, 'Core meaning', 'Sens principal', `<p>${esc(d.s)}</p>`),
+        sec(1, 'Definition in French', 'Définition en français', fdBody),
         sec(2, 'English cognates & false friends', 'Connexions avec l\'anglais', `<p>${esc(d.cog)}</p>`),
-        sec(3, 'Pronunciation', 'Prononciation', `<p class="dp-ipa" lang="fr">${esc(d.ipa)}</p><p>${esc(d.ph)}</p><p class="dp-trap"><b>Watch out</b> ${esc(d.pi)}</p>`),
-        sec(4, 'Etymology & grammar', 'Étymologie', `<p>${esc(d.et)}</p>`),
+        sec(3, 'Pronunciation', 'Prononciation', `<p class="dp-ipa" lang="fr">${esc(d.ipa)} ${playBtn(sayAll)} ${slowBtn(sayAll)}</p><p>${esc(d.ph)}</p><p class="dp-trap"><b>Watch out</b> ${esc(d.pi)}</p>`),
+        sec(4, 'Etymology, roots & word formation', 'Étymologie', `<p>${esc(d.et)}</p>${morHTML()}`),
         sec(5, 'Real-life examples', 'Exemples', exHTML(d)),
         sec(6, 'Collocations & prepositions', 'Collocations', coHTML(d)),
-        sec(7, 'Nuance & register', 'Nuances & registres', syHTML(d)),
+        sec(6, 'Key conjugations', 'Conjugaison', verbHTML()),
+        sec(7, 'Nuance, register & opposites', 'Nuances & registres', syHTML(d)),
         sec(8, 'Naturalness & frequency', 'Usage actuel', `<p>${esc(d.fq)}</p>`),
         sec(9, 'Memory hook & practice', 'Pratique', `<p>${esc(d.me)}</p>${tryHTML(d.tr.en, d)}`),
       ].join('') : [
         sec(1, '核心含义', 'Sens principal', `<p>${esc(d.s)}</p>`),
-        sec(2, '发音', 'Prononciation', `<p class="dp-ipa" lang="fr">${esc(d.ipa)}</p><p>${esc(d.ph)}</p><p class="dp-trap"><b>易错</b> ${esc(d.pi)}</p>`),
-        sec(3, '词源与构词', 'Étymologie', `<p>${esc(d.et)}</p>${L() === 'zhen' && cog ? `<p class="dp-cog" lang="en">${esc(cog)}</p>` : ''}`),
+        sec(1, '法语释义', 'Définition en français', fdBody),
+        sec(2, '发音', 'Prononciation', `<p class="dp-ipa" lang="fr">${esc(d.ipa)} ${playBtn(sayAll)} ${slowBtn(sayAll)}</p><p>${esc(d.ph)}</p><p class="dp-trap"><b>易错</b> ${esc(d.pi)}</p>`),
+        sec(3, '词源与构词', 'Étymologie', `<p>${esc(d.et)}</p>${morHTML()}${L() === 'zhen' && cog ? `<p class="dp-cog" lang="en">${esc(cog)}</p>` : ''}`),
         sec(4, '真实例句', 'Exemples', exHTML(d)),
         sec(5, '常见搭配', 'Collocations', coHTML(d)),
-        sec(6, '近义词与语域', 'Nuances & registres', syHTML(d)),
+        sec(5, '常用变位', 'Conjugaison', verbHTML()),
+        sec(6, '近义词、反义词与语域', 'Nuances & registres', syHTML(d)),
         sec(7, '频率与语感', 'Fréquence', `<p>${esc(d.fq)}</p>`),
         sec(8, '记忆与练习', 'Mémorisation & pratique', `<p>${esc(d.me)}</p>${tryHTML(d.tr.zh, d)}`),
       ].join('')}
@@ -2275,7 +2315,7 @@
     e.stopPropagation();
     $$('.play.on').forEach(x => x.classList.remove('on'));
     b.classList.add('on');
-    TTS.say(b.dataset.say, () => b.classList.remove('on'));
+    TTS.say(b.dataset.say, () => b.classList.remove('on'), false, b.dataset.slow === '1');
   });
 
   // read a list of lines one after another, calling onLine(i) as each starts
@@ -2412,11 +2452,16 @@
       return;
     }
     // focus mode only kicks in on practice pages
-    if (window.FOCUS) FOCUS.page((BOOKS.some(b => b.id === parts[0]) && parts.length >= 2) || (parts[0] === 'review' && !!parts[1]) || (parts[0] === 'sons' && parts.length >= 2));
+    if (window.FOCUS) FOCUS.page((BOOKS.some(b => b.id === parts[0]) && parts.length >= 2) || (parts[0] === 'review' && !!parts[1]) || (parts[0] === 'study' && !!parts[1]) || (parts[0] === 'sons' && parts.length >= 2));
     // curtain colour of the reading plate, by section
-    document.body.dataset.drape = { journal: 'green', sons: 'blue', review: 'red', tools: 'cream', mine: 'green', verbes: 'blue', me: 'red' }[parts[0]] || 'yellow';
+    document.body.dataset.drape = { journal: 'green', sons: 'blue', review: 'red', tools: 'cream', mine: 'green', verbes: 'blue', me: 'red', today: 'green', study: 'green' }[parts[0]] || 'yellow';
     window.scrollTo(0, 0);
     if (!parts.length) { crumbs.innerHTML = ''; return viewHome(); }
+    if (parts[0] === 'today' || parts[0] === 'study') {
+      crumbs.innerHTML = `<a href="#/today">${bi('今日学习', 'Today')}</a>`;
+      if (!window.STUDY) { location.hash = '#/'; return; }
+      return STUDY.view(parts);
+    }
     if (parts[0] === 'journal') { crumbs.innerHTML = `<span>${bi('法语日记', 'Journal')}</span>`; return viewJournal(parts[1]); }
     if (parts[0] === 'mine') { crumbs.innerHTML = `<span>${bi('生词本', 'My words')}</span>`; return viewMine(parts[1]); }
     if (parts[0] === 'tools') {
@@ -2844,7 +2889,7 @@
           <h1>${bi('今天写哪一课？', 'Which leçon today?')}</h1>
           <p>${bi('照着默写讲义整理的。法语点一下就会读。', 'Built from your dictation handouts. Tap any French to hear it.')}</p>
           <div class="toolbar"><a class="btn" href="#/${book.id}">${bi(`打开《${esc(book.title)}》`, `Open ${esc(book.title)}`)}</a><a class="btn ghost" href="#/sons">${bi(`打开《${esc(SB().title)}》`, `Open ${esc(SB().title)}`)}</a>${BOOKS.filter(b => b.flat).map(b => `<a class="btn ghost" href="#/${b.id}">${bi(`打开《${esc(b.zhTitle || b.title)}》`, `Open ${esc(b.title)}`)}</a>`).join('')}${FC.due().length ? `<a class="btn" href="#/cards">${bi('今日闪卡', 'Flashcards')} (${FC.due().length})</a>` : ''}<a class="btn ghost" href="#/journal">写今天的法语日记</a></div>
-          ${backupNag()}${reviewBanner()}
+          ${backupNag()}${window.STUDY ? STUDY.banner() : ''}${reviewBanner()}
         </div>
       </section>`;
   }
@@ -3981,5 +4026,11 @@
   renderStatus();
   translateTree(document.body);
   idbGet('handle').then(h => { if (h && h.queryPermission) h.queryPermission({ mode: 'readwrite' }).then(p => { if (p === 'granted') { BACKUP.handle = h; BACKUP.write(); } }); });
+  // the study centre (study.js) borrows what it needs from here
+  if (window.STUDY) STUDY.init({
+    store, bi, L, esc, $, $$, main, BOOKS, settings, TTS, XP, MASTER, dayStr, addDays, shuffle, norm, strip, forms, gender, gx,
+    findBook, findLecon, playBtn, slowBtn, toast, celebrate, renderStatus, loadDeep, hasDeep, MEAN, Gt, CL, tr, frHTML, artHint, wordTip, tipBox, REG, regTag,
+    onLeave: fn => { cleanup = fn; },
+  });
   route();
 })();
